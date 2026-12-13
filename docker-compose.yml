@@ -7,7 +7,7 @@
 # (só com usbipd-win + WSL2). No Windows use o iniciar.bat.
 services:
   cnc:
-    image: cloutrik/rabisco-cnc:latest   # publicada no Docker Hub; "docker compose pull" baixa a mais nova
+    image: patrickcaloriocarvalho/rabisco-cnc:latest   # publicada no Docker Hub; "docker compose pull" baixa a mais nova
     build: .                             # ou: "docker compose up -d --build" constrói localmente
     container_name: rabisco-cnc
     restart: unless-stopped

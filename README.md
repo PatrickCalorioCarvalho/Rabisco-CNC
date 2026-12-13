@@ -53,7 +53,7 @@ Para abrir para outros computadores da rede use o `iniciar_rede.bat` (pede a sen
 
 ## Docker / Raspberry Pi
 
-Pensado para Linux com o Arduino no USB. A imagem é publicada no Docker Hub (`cloutrik/rabisco-cnc`, para amd64 e arm64) pelo workflow em `.github/workflows/docker-publish.yml`.
+Pensado para Linux com o Arduino no USB. A imagem é publicada no Docker Hub (`patrickcaloriocarvalho/rabisco-cnc`, para amd64 e arm64) pelo workflow em `.github/workflows/docker-publish.yml`.
 
 Com o `docker-compose.yml` do repositório:
 
@@ -67,7 +67,7 @@ Ou direto com `docker run` (ajuste a porta serial):
 
 ```bash
 docker run -d --name rabisco-cnc --restart unless-stopped -p 8000:8000 \
-  -e CNC_PASSWORD=suasenha --device=/dev/ttyUSB0 cloutrik/rabisco-cnc:latest
+  -e CNC_PASSWORD=suasenha --device=/dev/ttyUSB0 patrickcaloriocarvalho/rabisco-cnc:latest
 ```
 
 Depois abra `http://IP-DO-PI:8000`. O `docker-compose.yml` libera só as portas seriais USB (CH340/FTDI e Arduino original). No Docker Desktop do Windows o USB **não** chega ao container; use o `iniciar.bat`. Para acessar de fora de casa, uma opção é o Tailscale.
