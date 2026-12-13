@@ -1,0 +1,25 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Segredos e configuração local
+.env
+.env.*
+*.pem
+
+# Logs e temporários
+*.log
+*.tmp
+
+# Node (apenas se rodar testes de interface localmente)
+node_modules/
+
+# Editor / sistema
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Rabisco CNC</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#14171c; --panel:#1d222a; --line:#2d3440; --txt:#d8dee9; --dim:#8892a3; --acc:#4cc2ff; --ok:#6fd18a; --err:#ff6b6b; --cu:#d9a441; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:13px system-ui,Segoe UI,sans-serif; height:100vh; display:grid; grid-template-columns:300px 1fr; grid-template-rows:1fr 150px; overflow:hidden; }
+  aside { grid-row:1/3; background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:8px; }
+  section.box { border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+  h3 { margin:0 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  label { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:3px 0; color:var(--dim); }
+  input, select, textarea { background:#0f1217; color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:3px 5px; font:inherit; }
+  input[type=number] { width:70px; }
+  button { background:#2a3140; color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:5px 8px; cursor:pointer; font:inherit; }
+  button:hover { background:#343d50; } button.on { background:var(--acc); color:#001; border-color:var(--acc); }
+  button.go { background:#1f5e3a; } button.stop { background:#7a2a2a; } button.warn { background:#6a5a1c; }
+  .jl { font:12px/1.4 ui-monospace,Consolas,monospace; color:#9fd3ff; margin:6px 0; }
+  .row { display:flex; gap:4px; flex-wrap:wrap; margin-top:4px; }
+  .row > * { flex:1; }
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  #bar { display:flex; gap:4px; padding:6px; background:var(--panel); border-bottom:1px solid var(--line); align-items:center; flex-wrap:wrap; }
+  #bar .sp { flex:1; }
+  #cv { flex:1; width:100%; min-height:0; display:block; background:#0c0e12; cursor:crosshair; }
+  #foot { grid-column:2; background:var(--panel); border-top:1px solid var(--line); display:flex; min-height:0; }
+  #log { flex:1; overflow-y:auto; padding:6px; font:12px Consolas,monospace; }
+  #log .err { color:var(--err); } #log .ok { color:var(--ok); }
+  #gc { width:280px; resize:none; font:11px Consolas,monospace; border-radius:0; border:0; border-left:1px solid var(--line); }
+  .pos { font:600 18px Consolas,monospace; display:grid; grid-template-columns:20px 1fr; gap:0 6px; }
+  .pos b { color:var(--dim); }
+  .state { padding:2px 8px; border-radius:10px; background:#333; font-weight:600; }
+  .jogpad { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:6px; }
+  .jogpad button { padding:8px 0; font-size:15px; }
+  #prog { height:6px; background:#0f1217; border-radius:3px; margin-top:6px; overflow:hidden; } #prog i { display:block; height:100%; width:0; background:var(--ok); }
+  small { color:var(--dim); }
+  .calrow { display:grid; grid-template-columns:18px 44px 1fr 44px 1fr; gap:4px; align-items:center; margin:3px 0; }
+  .calrow span { font:12px Consolas,monospace; color:var(--dim); } .calrow span.set { color:var(--ok); }
+  .brand { font-size:17px; font-weight:700; letter-spacing:.3px; margin:2px 2px 8px; color:#e6edf3; } .brand small { font-weight:400; color:#8b97a8; font-size:11px; margin-left:6px; }
+  #calst { font-weight:600; margin-bottom:4px; } #calst.okc { color:var(--ok); } #calst.noc { color:var(--cu); }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">✎ Rabisco CNC<small>estúdio GRBL</small></div>
+  <section class="box">
+    <h3>Máquina</h3>
+    <div class="row"><select id="port"></select><button id="bconn">Conectar</button></div>
+    <div class="row" style="align-items:center"><span class="state" id="state">Desconectado</span><button id="bunlock" title="$X">Destravar</button></div>
+    <div class="pos" style="margin-top:8px"><b>X</b><span id="px">0.000</span><b>Y</b><span id="py">0.000</span><b>Z</b><span id="pz">0.000</span></div>
+    <div id="prog"><i></i></div>
+  </section>
+
+  <section class="box">
+    <h3>Jog (setas = XY, PgUp/PgDn = Z)</h3>
+    <label>Passo (mm)
+      <select id="step"><option>0.1</option><option>0.5</option><option selected>1</option><option>5</option><option>10</option><option>50</option></select></label>
+    <label>Velocidade (mm/min) <input type="number" id="jfeed" value="800"></label>
+    <div class="jogpad">
+      <span></span><button data-j="Y+">▲</button><span></span><button data-j="Z+">Z▲</button>
+      <button data-j="X-">◀</button><button class="stop" id="bjc">■</button><button data-j="X+">▶</button><span></span>
+      <span></span><button data-j="Y-">▼</button><span></span><button data-j="Z-">Z▼</button>
+    </div>
+    <div class="row"><button id="bzxy">Zerar XY aqui</button><button id="bzz">Zerar Z aqui</button></div>
+    <small>Zero Z = superfície da placa (ponta encostando).</small>
+  </section>
+
+  <section class="box">
+    <h3>Calibração da mesa (sem fim de curso)</h3>
+    <div id="calst" class="noc">Não calibrada</div>
+    <div class="calrow"><b>X</b><button data-mk="X0">mín</button><span id="mkX0">—</span><button data-mk="X1">máx</button><span id="mkX1">—</span></div>
+    <div class="calrow"><b>Y</b><button data-mk="Y0">mín</button><span id="mkY0">—</span><button data-mk="Y1">máx</button><span id="mkY1">—</span></div>
+    <div class="calrow"><b>Z</b><button data-mk="Z0">mín</button><span id="mkZ0">—</span><button data-mk="Z1">máx</button><span id="mkZ1">—</span></div>
+    <label>Margem de segurança (mm) <input type="number" id="cmargin" value="1" step="0.5" min="0"></label>
+    <label title="Se marcado, o mínimo de Z (fundo) vira Z=0. Desmarcado, o zero de Z fica onde estava (use 'Zerar Z aqui' na superfície).">Z=0 também no mínimo <input type="checkbox" id="zmin0" checked></label>
+    <div class="row"><button class="go" id="bcal">Aplicar</button><button id="bcenter">Centralizar</button><button id="bcalclear">Limpar</button></div>
+    <div class="row"><button class="warn" id="bpark" title="Use depois de reconectar, com a máquina encostada no canto máximo">⟲ Restaurar (estacionada no canto máx)</button></div>
+    <div class="row"><button id="bgomin" title="Levanta o Z e leva a ponta ao canto mín de X/Y (o ponto onde você marcou o mín)">⇙ Estacionar no canto mín</button><button id="bgomax" title="Levanta o Z e leva a ponta ao canto máx de X/Y (o ponto onde você marcou o máx)">⇗ Estacionar no canto máx</button></div>
+    <small id="parkst">Estacione, desligue a CNC, ligue de novo e conecte: o app oferece restaurar a calibração sozinho.</small>
+    <div class="row"><button class="warn" id="bparkm" title="Use depois de reconectar, com a ponta no canto mínimo de X e Y (o zero da mesa)">⟲ Restaurar (estou no canto mín)</button></div>
+    <div class="row"><button class="warn" id="bparkc" title="Use depois de reconectar, com a ponta no centro da mesa (onde o Centralizar deixou)">⟲ Restaurar (estou no centro)</button></div>
+    <small>Com passo pequeno e velocidade baixa, leve cada eixo até ~0,5 mm do batente e clique em <b>mín</b>/<b>máx</b>. Faça isso <b>antes</b> de marcar a placa: o ponto mín de X e Y vira o zero da mesa. Z é opcional (o zero de Z continua sendo a superfície da placa). A calibração vale até desligar ou reiniciar a máquina.</small>
+  </section>
+
+  <section class="box">
+    <h3>Posição da placa na mesa</h3>
+    <div class="row"><button id="bp1">① Marcar canto inferior-esq.</button></div>
+    <div class="row"><button id="bp2">② Marcar canto inferior-dir.</button></div>
+    <label>Origem X <input type="number" id="ox" step="0.1" value="0"></label>
+    <label>Origem Y <input type="number" id="oy" step="0.1" value="0"></label>
+    <label>Rotação (°) <input type="number" id="ang" step="0.05" value="0"></label>
+    <small id="plinfo"></small>
+    <div class="row"><button id="bgo1">Ir ao canto ①</button><button id="boutline">Percorrer contorno</button></div>
+    <small>Leve a ponta até cada canto com o jog e clique em marcar. O ② corrige a rotação.</small>
+  </section>
+
+  <section class="box">
+    <h3>Placa</h3>
+    <label>Largura (mm) <input type="number" id="bw" value="50"></label>
+    <label>Altura (mm) <input type="number" id="bh" value="40"></label>
+    <label>Encaixe (grade) <select id="snap"><option>2.54</option><option>1.27</option><option>0.5</option><option>0.1</option><option value="0">livre</option></select></label>
+    <label>Trilha larg. (mm) <input type="number" id="tw" value="0.6" step="0.1"></label>
+    <label>Pad Ø (mm) <input type="number" id="pd" value="1.8" step="0.1"></label>
+    <label>Furo Ø (mm) <input type="number" id="hd" value="0.8" step="0.1"></label>
+    <label>Grade (col × lin) <span><input type="number" id="gn" value="4" style="width:40px"> × <input type="number" id="gm" value="3" style="width:40px"></span></label>
+  </section>
+
+  <section class="box">
+    <h3>Formas (tamanho em mm)</h3>
+    <label>Retângulo L × A <span><input type="number" id="sw" value="10" step="0.5" style="width:52px"> × <input type="number" id="sh" value="6" step="0.5" style="width:52px"></span></label>
+    <label>Círculo Ø <input type="number" id="sd" value="8" step="0.5"></label>
+    <label>Polígono Ø / lados <span><input type="number" id="pdia" value="10" step="0.5" style="width:52px"> <input type="number" id="pn" value="6" min="3" style="width:40px"></span></label>
+    <label>Preenchido <input type="checkbox" id="sfill"></label>
+    <small><b>Clique</b> = usa o tamanho acima (retângulo: canto inferior esquerdo; círculo/polígono: centro). <b>Arraste</b> = define o tamanho com o mouse. O tamanho é o da <b>tinta final</b>.</small>
+  </section>
+
+  <section class="box">
+    <h3>Texto (escrever com a caneta)</h3>
+    <label>Texto <input type="text" id="ttext" value="Olá!" maxlength="80"></label>
+    <label>Fonte <select id="tfont"><option value="simples">Padrão (traço simples)</option><option value="digital">Digital (14 segmentos)</option></select></label>
+    <label>Altura da letra (mm) <input type="number" id="tcap" value="8" step="0.5" min="1"></label>
+    <label>Inclinação (°) <input type="number" id="tslant" value="0" step="1"></label>
+    <div class="row"><button id="btext">Adicionar texto</button></div>
+    <small>Minúsculas saem como maiúsculas. Acentos e ç funcionam. Depois de adicionar, clique no texto com ↖ Selecionar para trocar o texto, a fonte ou o tamanho.</small>
+  </section>
+  <section class="box">
+    <h3>Selecionado</h3>
+    <div id="insp"></div>
+  </section>
+
+  <section class="box">
+    <h3>Trabalho</h3>
+    <label>Modo <select id="mode"><option value="pen">Caneta (desenhar)</option><option value="drill">Furar</option></select></label>
+    <label>Largura da caneta <input type="number" id="penw" value="0.4" step="0.05"></label>
+    <label>Z alto (viagem) <input type="number" id="zup" value="3" step="0.5"></label>
+    <label>Z baixo (caneta) <input type="number" id="zdn" value="-0.5" step="0.1"></label>
+    <label>Z furo (fundo) <input type="number" id="zdr" value="-2" step="0.1"></label>
+    <label>Veloc. XY <input type="number" id="fxy" value="400"></label>
+    <label>Veloc. Z <input type="number" id="fz" value="150"></label>
+    <div class="row"><button id="bgen">Gerar G-code</button></div>
+    <small id="stats"></small>
+    <div class="row"><button class="go" id="bstart">▶ Iniciar</button><button class="warn" id="bpause">⏸</button><button class="stop" id="bstop">■ Parar</button></div>
+    <div id="jobline" class="jl">Nenhum trabalho em andamento.</div>
+    <label>Retomar da linha <input type="number" id="resumeN" min="1" step="1" placeholder="nº da linha"></label>
+    <div class="row"><button class="warn" id="bresume" title="Gera o G-code de novo e continua a partir do traço em que parou (a placa e os parâmetros precisam ser os mesmos)">⏯ Retomar da linha</button></div>
+    <small>Se o trabalho parou, o número acima é preenchido sozinho. O app volta ao início do traço (e mais ~20 linhas, por causa do buffer do GRBL) e levanta a caneta antes.</small>
+  </section>
+
+  <section class="box">
+    <h3>Projeto</h3>
+    <div class="row"><button id="bsave">Exportar</button><button id="bload">Importar</button><button id="bclear">Limpar</button></div>
+    <div class="row"><button id="bsvg" title="Importa um desenho vetorial (SVG) como traços de caneta">Importar SVG (desenho)</button></div>
+    <input type="file" id="file" accept=".json" hidden>
+    <input type="file" id="svgfile" accept=".svg,image/svg+xml" hidden>
+  </section>
+</aside>
+
+<main>
+  <div id="bar">
+    <button data-tab="design" class="on">Desenho</button><button data-tab="table">Mesa</button>
+    <span style="width:14px"></span>
+    <button data-tool="hand">✋ Mover</button><button data-tool="select">↖ Selecionar</button><button data-tool="pad" class="on">● Pad</button><button data-tool="hole">○ Furo</button>
+    <button data-tool="rect">▭ Retângulo</button><button data-tool="circle">◯ Círculo</button><button data-tool="poly">⬡ Polígono</button>
+    <button data-tool="track">╱ Trilha</button><button data-tool="grid">▦ Grade de pads</button><button data-tool="erase">✖ Apagar</button>
+    <button id="bundo">↶</button><button id="bfit">Ajustar vista</button>
+    <span class="sp"></span><small id="cur"></small>
+  </div>
+  <canvas id="cv"></canvas>
+</main>
+
+<div id="foot"><div id="log"></div><textarea id="gc" readonly placeholder="G-code gerado aparece aqui"></textarea></div>
+
+<script src="gen.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const num = (id) => parseFloat($(id).value) || 0;
+
+/* ------------------------------------------------ estado */
+let design = { board: { w: 50, h: 40 }, items: [] };
+let place = { ox: 0, oy: 0, ang: 0 };
+let tab = 'design', tool = 'pad';
+let view = { s: 8, ox: 40, oy: 400 };
+let mach = { wpos: [0, 0, 0], wco: [0, 0, 0], state: 'Desconectado', settings: {} };
+let cursor = null, draft = [], preview = null, history = [], panning = null;
+let sel = null, dragStart = null;
+const SHAPE_TOOLS = ['rect', 'circle', 'poly'];
+let connected = false;
+
+function save() { localStorage.setItem('cncstudio', JSON.stringify({ design, place, prm: getPrm() })); }
+function pushHist() { history.push(JSON.stringify(design)); if (history.length > 100) history.shift(); }
+function undo() { if (history.length) { design = JSON.parse(history.pop()); sel = null; renderInspector(); syncBoard(); draw(); save(); } }
+function syncBoard() { $('bw').value = design.board.w; $('bh').value = design.board.h; }
+function syncPlace() { $('ox').value = +place.ox.toFixed(3); $('oy').value = +place.oy.toFixed(3); $('ang').value = +place.ang.toFixed(3); }
+function getPrm() {
+  return { mode: $('mode').value, penW: num('penw'), zUp: num('zup'), zDown: num('zdn'), drillZ: num('zdr'), feedXY: num('fxy'), feedZ: num('fz') };
+}
+
+/* ------------------------------------------------ websocket */
+let ws;
+function logLine(t, k) { const d = document.createElement('div'); d.className = k || ''; d.textContent = t; const l = $('log'); l.appendChild(d); l.scrollTop = l.scrollHeight; while (l.children.length > 300) l.removeChild(l.firstChild); }
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); else logLine('Sem conexão com o servidor.', 'err'); }
+function openWS() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'status') {
+      mach.state = m.state;
+      if (m.wpos) { mach.wpos = m.wpos; mach.wco = m.wco; }
+      if (m.mpos) calibStatusHook(m.mpos);
+      $('state').textContent = m.state;
+      $('state').style.background = { Idle: '#2a5a3a', Run: '#1f4f7a', Hold: '#6a5a1c', Alarm: '#7a2a2a', Jog: '#1f4f7a' }[m.state] || '#333';
+      if (m.wpos) { $('px').textContent = m.wpos[0].toFixed(3); $('py').textContent = m.wpos[1].toFixed(3); $('pz').textContent = m.wpos[2].toFixed(3); }
+      if (m.job) { $('prog').firstChild.style.width = (m.job.total ? (100 * m.job.done / m.job.total) : 0) + '%'; jobStatus(m.job); }
+      if (tab === 'table') draw();
+    } else if (m.t === 'log') logLine(m.text, m.kind);
+    else if (m.t === 'conn') {
+      connected = !!m.port; $('bconn').textContent = connected ? 'Desconectar' : 'Conectar'; if (m.port) $('port').value = m.port;
+      // a calibração é mantida ao desconectar; ao reconectar ela só vale se o Arduino não reiniciou
+      // e a posição confere com a última conhecida (ver calibStatusHook)
+      if (m.port) { if (m.reset) { invalidateCalib('o Arduino reiniciou ao conectar'); send({ t: 'cmds', lines: ['G10 L2 P1 X0 Y0 Z0'] }); logLine('Offset antigo (G54) zerado: o zero agora é onde a máquina está. Calibre de novo ou use ⟲ Restaurar.', 'ok');
+        const pk = localStorage.getItem('cncpark');
+        if (pk) setTimeout(() => { if (connected && mach.state === 'Idle') { logLine('A máquina foi estacionada no canto ' + (pk === 'min' ? 'mínimo' : 'máximo') + ' antes de desligar: oferecendo restaurar.', 'ok'); $(pk === 'min' ? 'bparkm' : 'bpark').onclick(); } }, 2500); } else verifyPos = true; }
+    }
+    else if (m.t === 'reset') { if (!m.soft) invalidateCalib('GRBL reiniciou'); }
+    else if (m.t === 'lost') invalidateCalib('alarme: ' + m.why);
+    else if (m.t === 'settings') { mach.settings = m.v; draw(); }
+  };
+  ws.onclose = () => { logLine('Servidor desconectado, tentando de novo...', 'err'); setTimeout(openWS, 1500); };
+}
+async function loadPorts() {
+  const ps = await (await fetch('/api/ports')).json();
+  $('port').innerHTML = ps.map((p) => `<option value="${p.device}">${p.device} - ${p.desc}</option>`).join('');
+}
+
+/* ------------------------------------------------ geometria da vista */
+const toScr = (x, y) => [view.ox + x * view.s, view.oy - y * view.s];
+const toMM = (px, py) => [(px - view.ox) / view.s, (view.oy - py) / view.s];
+const mapB = (p) => (tab === 'table' ? Gen.xform(p, place) : p);
+
+function fit() {
+  const cv = $('cv'), pts = [];
+  const b = design.board;
+  [[0, 0], [b.w, 0], [b.w, b.h], [0, b.h]].forEach((p) => pts.push(mapB(p)));
+  if (tab === 'table') pts.push([mach.wpos[0], mach.wpos[1]]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const m = 40, w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1);
+  view.s = Math.min((cv.width - 2 * m) / w, (cv.height - 2 * m) / h);
+  view.ox = m + (cv.width - 2 * m - w * view.s) / 2 - x0 * view.s;
+  view.oy = cv.height - m - (cv.height - 2 * m - h * view.s) / 2 + y0 * view.s;
+  draw();
+}
+
+function snapPt(p) {
+  const g = parseFloat($('snap').value);
+  if (!g) return p;
+  return [Math.round(p[0] / g) * g, Math.round(p[1] / g) * g];
+}
+
+/* ------------------------------------------------ desenho */
+let lastGen = null;
+function draw() {
+  const cv = $('cv'), c = cv.getContext('2d');
+  c.clearRect(0, 0, cv.width, cv.height);
+  const b = design.board;
+  const path = (pts, close) => { c.beginPath(); pts.forEach((p, i) => { const s = toScr(...mapB(p)); i ? c.lineTo(...s) : c.moveTo(...s); }); if (close) c.closePath(); };
+
+  if (tab === 'table') {
+    const S = mach.settings, wl = wlimits();
+    if (calib.applied && wl.lo[0] != null && wl.lo[1] != null) { // curso calibrado (com margem)
+      c.strokeStyle = '#3fae6a'; c.lineWidth = 1.5;
+      const a = toScr(wl.lo[0], wl.lo[1]), z = toScr(wl.hi[0], wl.hi[1]);
+      c.strokeRect(a[0], z[1], z[0] - a[0], a[1] - z[1]);
+      const ctr = toScr((wl.lo[0] + wl.hi[0]) / 2, (wl.lo[1] + wl.hi[1]) / 2);
+      c.beginPath(); c.moveTo(ctr[0] - 5, ctr[1]); c.lineTo(ctr[0] + 5, ctr[1]); c.moveTo(ctr[0], ctr[1] - 5); c.lineTo(ctr[0], ctr[1] + 5); c.stroke();
+    } else if (S[130] && S[131]) { // limites da mesa (a partir do zero da máquina)
+      c.strokeStyle = '#3b4658'; c.setLineDash([6, 4]); c.lineWidth = 1;
+      const a = toScr(-mach.wco[0], -mach.wco[1]), z = toScr(-mach.wco[0] + S[130], -mach.wco[1] + S[131]);
+      c.strokeRect(a[0], z[1], z[0] - a[0], a[1] - z[1]); c.setLineDash([]);
+    }
+    const o = toScr(0, 0); c.strokeStyle = '#555'; c.beginPath(); c.moveTo(o[0] - 8, o[1]); c.lineTo(o[0] + 8, o[1]); c.moveTo(o[0], o[1] - 8); c.lineTo(o[0], o[1] + 8); c.stroke();
+  }
+
+  if (tab === 'table') { c.font = '13px system-ui'; c.fillStyle = '#ffb454'; c.fillText('Aba MESA: só visualização (placa posicionada + ponta da ferramenta). Para desenhar, use a aba DESENHO.', 12, 20); }
+
+  // placa
+  path([[0, 0], [b.w, 0], [b.w, b.h], [0, b.h]], true);
+  c.fillStyle = '#12301f'; c.fill(); c.strokeStyle = '#3c8a5a'; c.lineWidth = 1.5; c.stroke();
+
+  // grade
+  const g = parseFloat($('snap').value);
+  if (g && g * view.s > 7 && tab === 'design') {
+    c.fillStyle = '#2f5a42';
+    for (let x = 0; x <= b.w + 1e-6; x += g) for (let y = 0; y <= b.h + 1e-6; y += g) { const s = toScr(x, y); c.fillRect(s[0] - 0.5, s[1] - 0.5, 1.5, 1.5); }
+  }
+
+  // itens
+  const pw = num('penw');
+  for (const it of design.items) {
+    if (it.type === 'track') {
+      path(it.pts); c.strokeStyle = 'rgba(217,164,65,.9)'; c.lineWidth = Math.max(it.w * view.s, 1.5); c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke();
+    } else if (it.type === 'art') {
+      c.strokeStyle = 'rgba(217,164,65,.9)'; c.lineWidth = Math.max(pw * view.s, 1); c.lineJoin = 'round'; c.lineCap = 'round';
+      for (const p of Gen.artPaths(it)) { path(p); c.stroke(); }
+    } else if (it.type === 'rect' || it.type === 'circle' || it.type === 'poly') {
+      if (it.fill) { const pts = Gen.shapePath(it, 0); if (pts) { path(pts, true); c.fillStyle = 'rgba(217,164,65,.9)'; c.fill(); } }
+      else { const pts = Gen.shapePath(it, pw / 2) || Gen.shapePath(it, 0); if (pts) { path(pts, true); c.strokeStyle = 'rgba(217,164,65,.9)'; c.lineWidth = Math.max(pw * view.s, 1.5); c.lineJoin = 'round'; c.stroke(); } }
+    } else if (it.type === 'pad' || it.type === 'hole') {
+      const s = toScr(...mapB([it.x, it.y]));
+      if (it.type === 'pad') { c.beginPath(); c.arc(s[0], s[1], Math.max(it.d / 2 * view.s, 2), 0, 7); c.fillStyle = 'rgba(217,164,65,.9)'; c.fill(); }
+      const hd = it.type === 'hole' ? it.d : it.hole;
+      if (hd > 0) { c.beginPath(); c.arc(s[0], s[1], Math.max(hd / 2 * view.s, 1.2), 0, 7); c.fillStyle = '#0c0e12'; c.fill(); if (it.type === 'hole') { c.strokeStyle = '#8892a3'; c.lineWidth = 1; c.stroke(); } }
+    }
+  }
+
+  // selecionado e pré-visualização de arraste (com as medidas)
+  if (tab === 'design') {
+    const marks = [];
+    if (sel != null && design.items[sel]) marks.push(design.items[sel]);
+    if (dragStart && cursor && SHAPE_TOOLS.includes(tool)) { const t = makeShape(dragStart, cursor); if (t) marks.push(t); }
+    for (const it of marks) {
+      const o = outlineOf(it); if (!o) continue;
+      path(o.pts, o.close); c.strokeStyle = '#4cc2ff'; c.lineWidth = 1.5; c.setLineDash([5, 3]); c.stroke(); c.setLineDash([]);
+      const mx = Math.max(...o.pts.map((q) => q[0])), my = Math.max(...o.pts.map((q) => q[1]));
+      const s = toScr(mx, my), txt = labelOf(it);
+      c.font = '12px system-ui'; const wd = c.measureText(txt).width;
+      c.fillStyle = 'rgba(12,14,18,.85)'; c.fillRect(s[0] + 4, s[1] - 22, wd + 8, 18);
+      c.fillStyle = '#4cc2ff'; c.fillText(txt, s[0] + 8, s[1] - 9);
+    }
+  }
+
+  // trilha em andamento
+  if (tab === 'design' && draft.length) {
+    const pts = draft.concat(cursor ? [cursor] : []);
+    path(pts); c.strokeStyle = 'rgba(76,194,255,.9)'; c.lineWidth = Math.max(num('tw') * view.s, 1.5); c.stroke();
+  }
+
+  // trajeto gerado (mesa)
+  if (tab === 'table' && lastGen) {
+    c.strokeStyle = 'rgba(76,194,255,.8)'; c.lineWidth = 1;
+    for (const p of lastGen.paths) { c.beginPath(); p.forEach((q, i) => { const s = toScr(...q); i ? c.lineTo(...s) : c.moveTo(...s); }); c.stroke(); }
+  }
+
+  // marcadores e ferramenta
+  if (tab === 'table') {
+    const p1 = toScr(place.ox, place.oy); c.fillStyle = '#ff9f43'; c.beginPath(); c.arc(p1[0], p1[1], 4, 0, 7); c.fill();
+    const t = toScr(mach.wpos[0], mach.wpos[1]);
+    c.strokeStyle = '#ff4d4d'; c.lineWidth = 1.5; c.beginPath(); c.arc(t[0], t[1], 7, 0, 7); c.moveTo(t[0] - 12, t[1]); c.lineTo(t[0] + 12, t[1]); c.moveTo(t[0], t[1] - 12); c.lineTo(t[0], t[1] + 12); c.stroke();
+  }
+  // cursor de ferramenta
+  if (tab === 'design' && cursor && (tool === 'pad' || tool === 'hole')) {
+    const s = toScr(...cursor); c.strokeStyle = '#4cc2ff'; c.lineWidth = 1; c.beginPath(); c.arc(s[0], s[1], Math.max((tool === 'pad' ? num('pd') : num('hd')) / 2 * view.s, 3), 0, 7); c.stroke();
+  }
+}
+
+function resize() { const cv = $('cv'); cv.width = cv.clientWidth; cv.height = cv.clientHeight; draw(); }
+window.addEventListener('resize', resize);
+
+/* ------------------------------------------------ interação no canvas */
+function evPt(e) { const r = $('cv').getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function inBoard(p) { return p[0] >= -0.01 && p[1] >= -0.01 && p[0] <= design.board.w + 0.01 && p[1] <= design.board.h + 0.01; }
+
+/* ------------------------------------------------ formas, seleção e medidas */
+const r2 = (v) => Math.round(v * 100) / 100;
+function makeShape(a, b) { // a = ponto do clique/arraste inicial, b = ponto final
+  const moved = Math.hypot(b[0] - a[0], b[1] - a[1]), drag = moved > 0.5, fill = $('sfill').checked;
+  if (tool === 'rect') {
+    if (drag) { const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]); if (w < 0.2 || h < 0.2) return null; return { type: 'rect', x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w, h, rot: 0, fill }; }
+    return { type: 'rect', x: a[0], y: a[1], w: num('sw'), h: num('sh'), rot: 0, fill };
+  }
+  if (tool === 'circle') return { type: 'circle', x: a[0], y: a[1], d: drag ? 2 * moved : num('sd'), fill };
+  if (tool === 'poly') return { type: 'poly', x: a[0], y: a[1], d: drag ? 2 * moved : num('pdia'), n: Math.max(3, Math.round(num('pn')) || 6), rot: 0, fill };
+  return null;
+}
+function createShape(a, b) {
+  const it = makeShape(a, b);
+  if (!it || !(it.w === undefined || (it.w > 0 && it.h > 0)) || (it.d !== undefined && !(it.d > 0))) { draw(); return; }
+  pushHist(); design.items.push(it); sel = design.items.length - 1; save(); renderInspector(); draw();
+}
+function pointInPoly(p, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function hitItem(p) { // peça sob o ponto (a de cima primeiro); null se nenhuma
+  const tol = 6 / view.s;
+  for (let i = design.items.length - 1; i >= 0; i--) {
+    const it = design.items[i];
+    if (it.type === 'pad' || it.type === 'hole') { if (Math.hypot(p[0] - it.x, p[1] - it.y) <= it.d / 2 + tol) return i; }
+    else if (it.type === 'track') { for (let k = 1; k < it.pts.length; k++) if (distSeg(p, it.pts[k - 1], it.pts[k]) <= it.w / 2 + tol) return i; }
+    else {
+      const pts = Gen.shapePath(it, 0); if (!pts) continue;
+      if (pointInPoly(p, pts)) return i;
+      for (let k = 1; k < pts.length; k++) if (distSeg(p, pts[k - 1], pts[k]) <= tol) return i;
+    }
+  }
+  return null;
+}
+function outlineOf(it) {
+  if (it.type === 'track') return { pts: it.pts, close: false };
+  if (it.type === 'pad' || it.type === 'hole') return { pts: Gen.circlePoly(it.x, it.y, it.d / 2, 32), close: true };
+  const pts = Gen.shapePath(it, 0); return pts ? { pts, close: true } : null;
+}
+function trackLen(pts) { let l = 0; for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return l; }
+function labelOf(it) {
+  if (it.type === 'rect') return r2(it.w) + ' × ' + r2(it.h) + ' mm';
+  if (it.type === 'art') return r2(it.w) + ' × ' + r2(it.h) + ' mm';
+  if (it.type === 'circle') return 'Ø ' + r2(it.d) + ' mm';
+  if (it.type === 'poly') return 'Ø ' + r2(it.d) + ' mm · ' + it.n + ' lados';
+  if (it.type === 'pad') return 'Pad Ø ' + r2(it.d) + ' / furo ' + r2(it.hole);
+  if (it.type === 'hole') return 'Furo Ø ' + r2(it.d);
+  return 'Trilha ' + r2(trackLen(it.pts)) + ' mm · larg. ' + r2(it.w);
+}
+
+const NAMES = { art: 'Desenho SVG', rect: 'Retângulo', circle: 'Círculo', poly: 'Polígono', pad: 'Pad', hole: 'Furo', track: 'Trilha' };
+const FIELDS = {
+  art: [['x', 'X (canto inf-esq)'], ['y', 'Y (canto inf-esq)'], ['w', 'Largura'], ['h', 'Altura'], ['rot', 'Rotação (°)']],
+  pad: [['x', 'X'], ['y', 'Y'], ['d', 'Ø pad'], ['hole', 'Ø furo']],
+  hole: [['x', 'X'], ['y', 'Y'], ['d', 'Ø furo']],
+  rect: [['x', 'X (canto inf-esq)'], ['y', 'Y (canto inf-esq)'], ['w', 'Largura'], ['h', 'Altura'], ['rot', 'Rotação (°)']],
+  circle: [['x', 'X centro'], ['y', 'Y centro'], ['d', 'Diâmetro']],
+  poly: [['x', 'X centro'], ['y', 'Y centro'], ['d', 'Ø circunscrito'], ['n', 'Lados'], ['rot', 'Rotação (°)']],
+  track: [['w', 'Largura da trilha']],
+};
+function renderInspector() {
+  const el = $('insp'), it = sel != null ? design.items[sel] : null;
+  if (!it) { el.innerHTML = '<small>Use <b>↖ Selecionar</b> e clique numa peça para ver e editar as medidas. (Delete apaga; setas movem a peça: Shift 0,1 mm, Ctrl 5 mm.)</small>'; return; }
+  let h = '<b>' + (it.txt ? 'Texto' : NAMES[it.type]) + '</b> <small>' + labelOf(it) + '</small>';
+  for (const [k, l] of FIELDS[it.type]) h += '<label>' + l + ' <input type="number" step="0.1" data-k="' + k + '" value="' + (+(it[k] || 0).toFixed(3)) + '"></label>';
+  if (it.type === 'rect' || it.type === 'circle' || it.type === 'poly') h += '<label>Preenchido <input type="checkbox" data-fill ' + (it.fill ? 'checked' : '') + '></label>';
+  if (it.txt) {
+    const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    h += '<label>Texto <input type="text" data-txt="s" value="' + esc(it.txt.s) + '"></label>' +
+      '<label>Fonte <select data-txt="font"><option value="simples"' + (it.txt.font === 'simples' ? ' selected' : '') + '>Padrão</option><option value="digital"' + (it.txt.font === 'digital' ? ' selected' : '') + '>Digital</option></select></label>' +
+      '<label>Inclinação (°) <input type="number" step="1" data-txt="slant" value="' + (+(it.txt.slant || 0)) + '"></label>' +
+      '<label>Altura da letra (mm) <input type="number" step="0.5" data-txt="cap" value="' + +(it.h / it.txt.hu * 6).toFixed(2) + '"></label>';
+  }
+  if (it.type === 'art') h += '<label>Manter proporção <input type="checkbox" data-lock ' + (it.lock !== false ? 'checked' : '') + '></label><small>' + it.st.length + ' traços, ' + it.st.reduce((a, p) => a + p.length, 0) + ' pontos. A caneta percorre as linhas do desenho.</small>';
+  if (it.type === 'track') {
+    if (it.pts.length === 2) {
+      const [a, b] = it.pts, ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+      h += '<label>Início X <input type="number" step="0.1" data-tk="x1" value="' + +a[0].toFixed(3) + '"></label>' +
+        '<label>Início Y <input type="number" step="0.1" data-tk="y1" value="' + +a[1].toFixed(3) + '"></label>' +
+        '<label>Comprimento <input type="number" step="0.1" data-tk="len" value="' + +trackLen(it.pts).toFixed(3) + '"></label>' +
+        '<label>Ângulo (°) <input type="number" step="1" data-tk="ang" value="' + +ang.toFixed(2) + '"></label>';
+    } else h += '<small>' + (it.pts.length - 1) + ' segmentos, ' + r2(trackLen(it.pts)) + ' mm no total.</small>';
+  }
+  h += '<div class="row"><button id="idup">Duplicar</button><button class="stop" id="idel">Excluir</button></div>';
+  el.innerHTML = h;
+}
+$('insp').addEventListener('change', (e) => {
+  const it = sel != null ? design.items[sel] : null, t = e.target;
+  if (!it) return;
+  pushHist();
+  if (t.dataset.fill !== undefined) it.fill = t.checked;
+  else if (t.dataset.lock !== undefined) it.lock = t.checked;
+  else if (t.dataset.txt && it.txt) {
+    const tx = it.txt, k = t.dataset.txt; let cap = it.h / tx.hu * 6;
+    if (k === 's') tx.s = t.value; else if (k === 'font') tx.font = t.value;
+    else if (k === 'slant') tx.slant = parseFloat(t.value) || 0; else if (k === 'cap') cap = Math.max(0.5, parseFloat(t.value) || cap);
+    const r = Gen.textArt(tx.s, tx.font, { slant: tx.slant });
+    if (!r) { logLine('Texto vazio ou sem letras desenháveis.', 'err'); renderInspector(); return; }
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    it.st = r.st; it.asp = r.asp; tx.wu = r.wu; tx.hu = r.hu; it.h = cap * r.hu / 6; it.w = cap * r.wu / 6; it.x = cx - it.w / 2; it.y = cy - it.h / 2;
+  }
+  else if (t.dataset.k) {
+    let v = parseFloat(t.value); if (isNaN(v)) return;
+    if (t.dataset.k === 'n') v = Math.max(3, Math.round(v));
+    if (['w', 'h', 'd'].includes(t.dataset.k)) v = Math.max(v, 0.1);
+    it[t.dataset.k] = v;
+    if (it.type === 'art' && it.lock !== false) { if (t.dataset.k === 'w') it.h = v * it.asp; else if (t.dataset.k === 'h') it.w = v / it.asp; }
+  } else if (t.dataset.tk) {
+    const a = it.pts[0], b = it.pts[1], v = parseFloat(t.value); if (isNaN(v)) return;
+    let len = Math.hypot(b[0] - a[0], b[1] - a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    let x = a[0], y = a[1];
+    if (t.dataset.tk === 'x1') x = v; else if (t.dataset.tk === 'y1') y = v;
+    else if (t.dataset.tk === 'len') len = Math.max(v, 0.1); else if (t.dataset.tk === 'ang') ang = v * Math.PI / 180;
+    it.pts = [[x, y], [x + len * Math.cos(ang), y + len * Math.sin(ang)]];
+  }
+  save(); renderInspector(); draw();
+});
+$('insp').addEventListener('click', (e) => {
+  if (e.target.id === 'idel') { pushHist(); design.items.splice(sel, 1); sel = null; renderInspector(); save(); draw(); }
+  else if (e.target.id === 'idup' && design.items[sel]) {
+    pushHist(); const c = JSON.parse(JSON.stringify(design.items[sel])), d = 2.54;
+    if (c.pts) c.pts = c.pts.map((q) => [q[0] + d, q[1] + d]); else { c.x += d; c.y += d; }
+    design.items.push(c); sel = design.items.length - 1; save(); renderInspector(); draw();
+  }
+});
+
+$('cv').addEventListener('mousedown', (e) => {
+  if (e.button === 0 && tab === 'design' && SHAPE_TOOLS.includes(tool)) { dragStart = snapPt(toMM(...evPt(e))); return; }
+  if (e.button === 1 || (e.button === 0 && (tool === 'hand' || tab === 'table'))) { panning = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy }; e.preventDefault(); }
+});
+window.addEventListener('mouseup', (e) => {
+  panning = null;
+  if (dragStart) { const a = dragStart; dragStart = null; createShape(a, snapPt(toMM(...evPt(e)))); }
+});
+window.addEventListener('mousemove', (e) => { if (panning) { view.ox = panning.ox + e.clientX - panning.x; view.oy = panning.oy + e.clientY - panning.y; draw(); } });
+$('cv').addEventListener('mousemove', (e) => {
+  const [px, py] = evPt(e);
+  const raw = toMM(px, py);
+  cursor = tab === 'design' ? snapPt(raw) : raw;
+  $('cur').textContent = 'x ' + cursor[0].toFixed(2) + '  y ' + cursor[1].toFixed(2);
+  if (!panning) draw();
+});
+$('cv').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const [px, py] = evPt(e), k = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  const m = toMM(px, py); view.s *= k; view.ox = px - m[0] * view.s; view.oy = py + m[1] * view.s; draw();
+}, { passive: false });
+$('cv').addEventListener('contextmenu', (e) => { e.preventDefault(); finishTrack(); });
+
+function finishTrack() {
+  if (draft.length > 1) { pushHist(); design.items.push({ type: 'track', pts: draft, w: num('tw') }); save(); }
+  draft = []; draw();
+}
+
+$('cv').addEventListener('click', (e) => {
+  if (tab === 'table' && !['hand', 'select'].includes(tool)) { // desenho só na aba Desenho
+    setTab('design'); logLine('Você estava na aba Mesa (só visualização). Voltei para a aba Desenho: clique de novo para desenhar.', 'ok'); return;
+  }
+  if (tab !== 'design' || tool === 'hand') return;
+  const p = snapPt(toMM(...evPt(e)));
+  if (tool === 'select') { sel = hitItem(toMM(...evPt(e))); renderInspector(); draw(); return; }
+  if (SHAPE_TOOLS.includes(tool)) return; // criado no mouseup
+  if (tool === 'track') { if (draft.length && Math.hypot(p[0] - draft.at(-1)[0], p[1] - draft.at(-1)[1]) < 1e-6) return; draft.push(p); draw(); return; }
+  if (tool === 'erase') {
+    const bi = hitItem(toMM(...evPt(e)));
+    if (bi != null) { pushHist(); design.items.splice(bi, 1); sel = null; renderInspector(); save(); draw(); }
+    return;
+  }
+  if (!inBoard(p)) return;
+  pushHist();
+  if (tool === 'pad') design.items.push({ type: 'pad', x: p[0], y: p[1], d: num('pd'), hole: num('hd') });
+  else if (tool === 'hole') design.items.push({ type: 'hole', x: p[0], y: p[1], d: num('hd') });
+  else if (tool === 'grid') {
+    const g = parseFloat($('snap').value) || 2.54;
+    for (let i = 0; i < num('gn'); i++) for (let j = 0; j < num('gm'); j++) {
+      const q = [p[0] + i * g, p[1] + j * g]; if (inBoard(q)) design.items.push({ type: 'pad', x: q[0], y: q[1], d: num('pd'), hole: num('hd') });
+    }
+  }
+  save(); draw();
+});
+$('cv').addEventListener('dblclick', () => {
+  if (tool !== 'track') return;
+  // o 2º clique do duplo clique costuma ser ignorado (mesmo ponto); só remove se virou um ponto quase repetido
+  const n = draft.length;
+  if (n > 1 && Math.hypot(draft[n - 1][0] - draft[n - 2][0], draft[n - 1][1] - draft[n - 2][1]) < 0.5) draft.pop();
+  finishTrack();
+});
+function distSeg(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/* ------------------------------------------------ UI */
+document.querySelectorAll('[data-tool]').forEach((b) => b.onclick = () => {
+  tool = b.dataset.tool; draft = [];
+  document.querySelectorAll('[data-tool]').forEach((x) => x.classList.toggle('on', x === b));
+  if (tab !== 'design') setTab('design');
+  $('cv').style.cursor = tool === 'hand' ? 'grab' : 'crosshair'; draw();
+});
+function setTab(t) { tab = t; document.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x.dataset.tab === t)); fit(); }
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+$('bfit').onclick = fit; $('bundo').onclick = undo;
+['bw', 'bh'].forEach((id) => $(id).onchange = () => { design.board.w = num('bw'); design.board.h = num('bh'); save(); fit(); });
+['ox', 'oy', 'ang'].forEach((id) => $(id).onchange = () => { place = { ox: num('ox'), oy: num('oy'), ang: num('ang') }; plinfo(); save(); draw(); });
+['snap', 'penw', 'mode'].forEach((id) => $(id).onchange = () => { save(); draw(); });
+
+$('bconn').onclick = () => connected ? send({ t: 'disconnect' }) : send({ t: 'connect', port: $('port').value });
+$('bunlock').onclick = () => send({ t: 'unlock' });
+$('bzxy').onclick = () => send({ t: 'zero', axes: 'XY' });
+$('bzz').onclick = () => send({ t: 'zero', axes: 'Z' });
+document.querySelectorAll('[data-j]').forEach((b) => b.onclick = () => jog(b.dataset.j));
+$('bjc').onclick = () => send({ t: 'jogcancel' });
+let jogPred = null;
+function jog(k) {
+  const i = 'XYZ'.indexOf(k[0]);
+  let dist = (k[1] === '-' ? -1 : 1) * parseFloat($('step').value);
+  if (!jogPred || mach.state === 'Idle') jogPred = mach.wpos.slice();
+  if (calib.applied) {
+    const wl = wlimits(), lo = wl.lo[i], hi = wl.hi[i], tgt = jogPred[i] + dist;
+    const c = Math.min(hi != null ? hi : Infinity, Math.max(lo != null ? lo : -Infinity, tgt));
+    dist = c - jogPred[i];
+    if (Math.abs(dist) < 0.001) { logLine('Limite do eixo ' + k[0] + ' alcançado.', 'err'); return; }
+  }
+  jogPred[i] += dist; clearPark();
+  send({ t: 'jog', axis: k[0], dist, feed: num('jfeed') });
+}
+
+/* ------------------------------------------------ calibração da mesa */
+let calib = { marks: { X: [null, null], Y: [null, null], Z: [null, null] }, applied: false, lo: [null, null, null], hi: [null, null, null], travel: [null, null, null] };
+const saveCalib = () => localStorage.setItem('cnccalib', JSON.stringify(calib));
+function wlimits() { // limites em coordenadas de trabalho
+  const lo = [0, 1, 2].map((i) => calib.lo[i] == null ? null : calib.lo[i] - mach.wco[i]);
+  const hi = [0, 1, 2].map((i) => calib.hi[i] == null ? null : calib.hi[i] - mach.wco[i]);
+  return { lo, hi };
+}
+function mpos() { return [0, 1, 2].map((i) => mach.wpos[i] + mach.wco[i]); }
+function renderCalib() {
+  ['X', 'Y', 'Z'].forEach((a) => [0, 1].forEach((k) => {
+    const v = calib.marks[a][k], s = $('mk' + a + k);
+    s.textContent = v == null ? '—' : v.toFixed(2); s.className = v == null ? '' : 'set';
+  }));
+  const st = $('calst');
+  if (calib.applied) {
+    const t = calib.travel.map((v, i) => v == null ? null : 'XYZ'[i] + ' ' + v.toFixed(1)).filter(Boolean).join(' × ');
+    st.textContent = '✔ Calibrada: ' + t + ' mm'; st.className = 'okc';
+  } else { st.textContent = 'Não calibrada (sem limites no app)'; st.className = 'noc'; }
+}
+let verifyPos = false, lastSave = 0;
+function calibStatusHook(mp) {
+  if (verifyPos) { // primeira posição depois de reconectar sem reset
+    verifyPos = false;
+    if (calib.applied && calib.lastM) {
+      const d = Math.hypot(mp[0] - calib.lastM[0], mp[1] - calib.lastM[1], mp[2] - calib.lastM[2]);
+      const atZero = mp.every((v) => Math.abs(v) < 0.001) && Math.hypot(...calib.lastM) > 0.5; // posição 0,0,0 exata = o Arduino reiniciou
+      if (d <= 0.2) logLine('Calibração mantida: a posição confere com a última conhecida.', 'ok');
+      else if (atZero) invalidateCalib('a posição voltou a 0,0,0: o Arduino reiniciou');
+      else if (d <= 60) logLine('Calibração mantida. A posição difere ' + d.toFixed(1) + ' mm da última conhecida (normal se a conexão caiu durante um movimento: o GRBL terminou o que estava no buffer). Confira a posição da ponta antes de continuar.', 'ok');
+      else invalidateCalib('posição ao reconectar difere ' + d.toFixed(0) + ' mm da última conhecida: máquina movida à mão ou reiniciada');
+    }
+    return;
+  }
+  if (calib.applied && connected) { // guarda a última posição conhecida (máx. 1x por segundo)
+    calib.lastM = mp.slice();
+    const now = Date.now(); if (now - lastSave > 1000) { lastSave = now; saveCalib(); }
+  }
+}
+function invalidateCalib(why) {
+  const had = calib.applied || calib.marks.X[0] != null || calib.marks.Y[0] != null || calib.marks.Z[0] != null;
+  calib = { marks: { X: [null, null], Y: [null, null], Z: [null, null] }, applied: false, lo: [null, null, null], hi: [null, null, null], travel: [null, null, null] };
+  saveCalib(); renderCalib(); draw();
+  if (had) logLine('Calibração descartada (' + why + '). Refaça a calibração.', 'err');
+}
+document.querySelectorAll('[data-mk]').forEach((b) => b.onclick = () => {
+  if (!connected) { logLine('Conecte a máquina primeiro.', 'err'); return; }
+  const a = b.dataset.mk[0], k = +b.dataset.mk[1], i = 'XYZ'.indexOf(a);
+  calib.marks[a][k] = mpos()[i];
+  calib.applied = false; saveCalib(); renderCalib();
+  logLine(a + (k ? ' máx' : ' mín') + ' marcado em ' + calib.marks[a][k].toFixed(3) + ' (máquina).', 'ok');
+});
+$('bcalclear').onclick = () => invalidateCalib('limpa pelo usuário');
+$('bcal').onclick = () => {
+  if (!connected) { logLine('Conecte a máquina primeiro.', 'err'); return; }
+  if (mach.state !== 'Idle') { logLine('A máquina precisa estar Idle para aplicar.', 'err'); return; }
+  const margin = Math.max(0, num('cmargin')), lo = [null, null, null], hi = [null, null, null], tr = [null, null, null], a0 = [null, null, null];
+  let any = false;
+  for (let i = 0; i < 3; i++) {
+    const [m0, m1] = calib.marks['XYZ'[i]];
+    if (m0 == null && m1 == null) continue;
+    if (m0 == null || m1 == null) { logLine('Eixo ' + 'XYZ'[i] + ': marque mín e máx.', 'err'); return; }
+    const p = Math.min(m0, m1), q = Math.max(m0, m1);
+    if (q - p < 2 * margin + 5) { logLine('Eixo ' + 'XYZ'[i] + ': curso (' + (q - p).toFixed(1) + ' mm) pequeno demais. Marque os dois extremos.', 'err'); return; }
+    lo[i] = p + margin; hi[i] = q - margin; tr[i] = q - p; a0[i] = p; any = true;
+  }
+  if (!any) { logLine('Marque pelo menos um eixo.', 'err'); return; }
+  const hadPlace = place.ox !== 0 || place.oy !== 0 || place.ang !== 0;
+  // zero da mesa nos cantos mín de X/Y (G54), curso real nos $130-$132
+  const zeroAxes = $('zmin0').checked ? ['X', 'Y', 'Z'] : ['X', 'Y'];
+  const off = zeroAxes.filter((a) => a0['XYZ'.indexOf(a)] != null).map((a) => a + a0['XYZ'.indexOf(a)].toFixed(3));
+  const cmds = [];
+  if (off.length) cmds.push('G10 L2 P1 ' + off.join(' '));
+  tr.forEach((v, i) => { if (v != null) cmds.push('$' + (130 + i) + '=' + v.toFixed(3)); });
+  send({ t: 'cmds', lines: cmds });
+  setTimeout(() => logLine('GRBL agora: $130=' + mach.settings[130] + '  $131=' + mach.settings[131] + '  $132=' + mach.settings[132] + '  (offset G54 X' + mach.wco[0].toFixed(2) + ' Y' + mach.wco[1].toFixed(2) + ' Z' + mach.wco[2].toFixed(2) + ')'), 4000);
+  calib.lo = lo; calib.hi = hi; calib.travel = tr; calib.applied = true; saveCalib(); renderCalib();
+  localStorage.setItem('cnctravel', JSON.stringify(tr)); // para "Restaurar" depois de reconectar
+  logLine('Calibração aplicada. Zero da mesa no canto mín X/Y. Limites ativos no app (o $20 do GRBL continua desligado).', 'ok');
+  if (hadPlace) logLine('O zero de trabalho mudou: marque a posição da placa de novo.', 'err');
+  setTimeout(fit, 700);
+};
+$('bpark').onclick = () => {
+  const tr = JSON.parse(localStorage.getItem('cnctravel') || 'null');
+  if (!tr) { logLine('Nenhum curso salvo. Faça a calibração completa uma vez.', 'err'); return; }
+  if (!connected || mach.state !== 'Idle') { logLine('Conecte e espere o estado Idle.', 'err'); return; }
+  if (!confirm('Confirme: a ponta está ENCOSTADA no canto MÁXIMO (X máx, Y máx, Z no alto), do mesmo jeito que você estacionou ao calibrar?\n\nO app vai assumir que esta posição é o canto máx e restaurar o curso salvo (' +
+    tr.map((v, i) => v == null ? null : 'XYZ'[i] + ' ' + v.toFixed(1)).filter(Boolean).join(' × ') + ' mm).')) return;
+  const m = mpos();
+  ['X', 'Y', 'Z'].forEach((a, i) => { if (tr[i] != null) calib.marks[a] = [m[i] - tr[i], m[i]]; });
+  renderCalib(); $('bcal').onclick();
+};
+$('bparkc').onclick = () => {
+  const tr = JSON.parse(localStorage.getItem('cnctravel') || 'null');
+  if (!tr || tr[0] == null || tr[1] == null) { logLine('Nenhum curso salvo. Faça a calibração completa uma vez.', 'err'); return; }
+  if (!connected || mach.state !== 'Idle') { logLine('Conecte e espere o estado Idle.', 'err'); return; }
+  if (!confirm('Confirme: a ponta está no CENTRO da mesa em X e Y (onde o botão Centralizar deixou)?\n\nO app vai assumir isso e restaurar o curso salvo (X ' + tr[0].toFixed(1) + ' × Y ' + tr[1].toFixed(1) + ' mm). O Z não é restaurado: ajuste "Zerar Z aqui" depois.')) return;
+  const m = mpos();
+  ['X', 'Y'].forEach((a, i) => { calib.marks[a] = [m[i] - tr[i] / 2, m[i] + tr[i] / 2]; });
+  calib.marks.Z = [null, null];
+  renderCalib(); $('bcal').onclick();
+};
+$('bparkm').onclick = () => {
+  const tr = JSON.parse(localStorage.getItem('cnctravel') || 'null');
+  if (!tr || tr[0] == null || tr[1] == null) { logLine('Nenhum curso salvo. Faça a calibração completa uma vez.', 'err'); return; }
+  if (!connected || mach.state !== 'Idle') { logLine('Conecte e espere o estado Idle.', 'err'); return; }
+  if (!confirm('Confirme: a ponta está ENCOSTADA no canto MÍNIMO em X e Y (o canto que vira o zero da mesa), do mesmo jeito que você marcou o mín ao calibrar?\n\nO app vai assumir que esta posição é X mín / Y mín e restaurar o curso salvo (X ' + tr[0].toFixed(1) + ' × Y ' + tr[1].toFixed(1) + ' mm). O Z não é restaurado: use "Zerar Z aqui" depois.')) return;
+  const m = mpos();
+  ['X', 'Y'].forEach((a, i) => { calib.marks[a] = [m[i], m[i] + tr[i]]; });
+  calib.marks.Z = [null, null];
+  if (tr[2] != null && localStorage.getItem('cncparkz') === '1') calib.marks.Z = [m[2] - tr[2], m[2]]; // estacionada com o Z no topo
+  renderCalib(); $('bcal').onclick();
+};
+$('bcenter').onclick = () => {
+  if (!calib.applied) { logLine('Aplique a calibração antes de centralizar.', 'err'); return; }
+  const wl = wlimits();
+  if (wl.lo[0] == null || wl.lo[1] == null) { logLine('Calibre X e Y para centralizar.', 'err'); return; }
+  const z = safeZ();
+  const cx = (wl.lo[0] + wl.hi[0]) / 2, cy = (wl.lo[1] + wl.hi[1]) / 2;
+  runLines(['G90', 'G0 Z' + z.toFixed(3), 'G0 X' + cx.toFixed(3) + ' Y' + cy.toFixed(3)], 'Centralizar (Z em ' + z.toFixed(1) + ')');
+};
+
+// verifica se um G-code absoluto cabe nos limites; devolve texto do erro ou null
+function checkLimits(lines) {
+  if (!calib.applied) return null;
+  const wl = wlimits(), tol = 0.01;
+  let abs = true;
+  for (let n = 0; n < lines.length; n++) {
+    const l = lines[n].replace(/\(.*?\)|;.*/g, '').toUpperCase();
+    if (/G91(?!\.)/.test(l)) abs = false;
+    if (/G90(?!\.)/.test(l)) abs = true;
+    if (!abs) return 'G-code em modo relativo (G91): não é possível validar os limites.';
+    for (const m of l.matchAll(/([XYZ])(-?\d*\.?\d+)/g)) {
+      const i = 'XYZ'.indexOf(m[1]), v = parseFloat(m[2]);
+      if ((wl.lo[i] != null && v < wl.lo[i] - tol) || (wl.hi[i] != null && v > wl.hi[i] + tol))
+        return 'Linha ' + (n + 1) + ' (' + lines[n].trim() + ') sai do curso: ' + m[1] + ' permitido ' + (wl.lo[i] ?? '-∞').toString().slice(0, 7) + ' a ' + (wl.hi[i] ?? '∞').toString().slice(0, 7);
+    }
+  }
+  return null;
+}
+let nudgeT = 0;
+window.addEventListener('keydown', (e) => {
+  const tg = e.target.tagName;
+  if (e.key === 'Escape') { draft = []; draw(); }
+  if (e.key === 'Enter' && tool === 'track') finishTrack();
+  if (e.ctrlKey && e.key === 'z') { undo(); return; }
+  if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT') return;
+  if (e.key === 'Delete' && sel != null && design.items[sel]) { pushHist(); design.items.splice(sel, 1); sel = null; renderInspector(); save(); draw(); return; }
+  // com uma peça selecionada na aba Desenho, as setas movem a peça (Shift = 0,1 mm, Ctrl = 5 mm, senão 1 mm)
+  if (tab === 'design' && sel != null && design.items[sel] && e.key.startsWith('Arrow') && !e.altKey) {
+    e.preventDefault();
+    const st = e.shiftKey ? 0.1 : e.ctrlKey ? 5 : 1;
+    const dx = { ArrowLeft: -st, ArrowRight: st }[e.key] || 0, dy = { ArrowUp: st, ArrowDown: -st }[e.key] || 0;
+    const now = Date.now(); if (now - nudgeT > 700) pushHist(); nudgeT = now;
+    const it = design.items[sel], r = (v) => Math.round(v * 1000) / 1000;
+    if (it.pts) it.pts = it.pts.map((p) => [r(p[0] + dx), r(p[1] + dy)]);
+    else { it.x = r(it.x + dx); it.y = r(it.y + dy); }
+    renderInspector(); save(); draw(); return;
+  }
+  const m = { ArrowUp: 'Y+', ArrowDown: 'Y-', ArrowLeft: 'X-', ArrowRight: 'X+', PageUp: 'Z+', PageDown: 'Z-' }[e.key];
+  if (m) { e.preventDefault(); jog(m); }
+});
+
+function plinfo() {
+  const b = design.board;
+  const q = Gen.xform([b.w, 0], place), d = Math.hypot(q[0] - place.ox, q[1] - place.oy);
+  $('plinfo').textContent = 'Canto ②: X' + q[0].toFixed(2) + ' Y' + q[1].toFixed(2);
+}
+$('bp1').onclick = () => { place.ox = mach.wpos[0]; place.oy = mach.wpos[1]; place.p1 = true; syncPlace(); plinfo(); save(); draw(); logLine('Canto ① marcado.', 'ok'); };
+$('bp2').onclick = () => {
+  const dx = mach.wpos[0] - place.ox, dy = mach.wpos[1] - place.oy, dist = Math.hypot(dx, dy);
+  if (dist < 5) { logLine('Ponto ② muito perto do ①. Leve até o canto inferior-direito.', 'err'); return; }
+  place.ang = Math.atan2(dy, dx) * 180 / Math.PI; syncPlace(); plinfo(); save(); draw();
+  const diff = dist - design.board.w;
+  logLine('Rotação = ' + place.ang.toFixed(2) + '°.' + (Math.abs(diff) > 0.5 ? ' Atenção: distância ' + dist.toFixed(2) + ' mm difere da largura da placa (' + design.board.w + ' mm).' : ' Largura confere.'), Math.abs(diff) > 0.5 ? 'err' : 'ok');
+};
+// Z de viagem para movimentos fora de um trabalho: nunca desce (usa o maior entre Z alto e o Z atual)
+function safeZ() {
+  let z = Math.max(num('zup'), mach.wpos[2]);
+  const hi = calib.applied ? wlimits().hi[2] : null;
+  if (hi != null) z = Math.min(z, hi);
+  return z;
+}
+$('bgo1').onclick = () => runLines(['G90', 'G0 Z' + safeZ().toFixed(3), 'G0 X' + place.ox + ' Y' + place.oy], 'Ir ao canto ① (Z em ' + safeZ().toFixed(1) + ')');
+$('boutline').onclick = () => { const r = Gen.outline(design, place, { ...getPrm(), zUp: safeZ() }); lastGen = r; $('gc').value = r.lines.join('\n'); runLines(r.lines, 'Percorrer contorno (Z alto)'); draw(); };
+
+/* ------------------------------------------------ linha do trabalho, retomar e estacionar */
+let doneMsg = '';
+let jobMeta = JSON.parse(localStorage.getItem('cncjobmeta') || 'null') || { base: 0, full: 0 };
+let jobMemo = JSON.parse(localStorage.getItem('cncjobmemo') || 'null'), wasRunning = false, memoSave = 0;
+function jobStatus(j) {
+  const el = $('jobline');
+  if (j.running) {
+    wasRunning = true; doneMsg = '';
+    const full = jobMeta.full || j.total, abs = Math.min(full, Math.max(0, jobMeta.base + (j.acked || 0)));
+    el.textContent = 'Executando: linha ≈ ' + abs + ' de ' + full + ' (' + (full ? Math.round(100 * abs / full) : 0) + '%) · enviadas ao GRBL: ' + Math.min(full, jobMeta.base + j.done);
+    if (jobMeta.full > 20) {
+      jobMemo = { abs, full };
+      const now = Date.now(); if (now - memoSave > 1000) { memoSave = now; localStorage.setItem('cncjobmemo', JSON.stringify(jobMemo)); }
+    }
+    return;
+  }
+  if (wasRunning) { // acabou de parar
+    wasRunning = false;
+    if (j.total > 0 && j.done >= j.total) { if (jobMeta.full > 20) { jobMemo = null; localStorage.removeItem('cncjobmemo'); } doneMsg = 'Trabalho concluído.'; el.textContent = doneMsg; return; }
+    if (jobMemo && jobMeta.full > 20) { localStorage.setItem('cncjobmemo', JSON.stringify(jobMemo)); logLine('Trabalho interrompido na linha ≈ ' + jobMemo.abs + ' de ' + jobMemo.full + '. Use "Retomar da linha" para continuar.', 'err'); }
+  }
+  if (doneMsg && !jobMemo) { el.textContent = doneMsg; return; }
+  if (jobMemo && jobMemo.abs < jobMemo.full - 2) {
+    el.textContent = 'Parado na linha ≈ ' + jobMemo.abs + ' de ' + jobMemo.full + ' (pode retomar).';
+    if (!$('resumeN').dataset.ed) $('resumeN').value = jobMemo.abs;
+  } else if (!jobMemo) el.textContent = 'Nenhum trabalho em andamento.';
+}
+$('resumeN').oninput = () => { $('resumeN').dataset.ed = '1'; };
+if (jobMemo) { $('jobline').textContent = 'Parado na linha ≈ ' + jobMemo.abs + ' de ' + jobMemo.full + ' (pode retomar).'; $('resumeN').value = jobMemo.abs; }
+$('bresume').onclick = () => {
+  const n = parseInt($('resumeN').value, 10);
+  if (!(n >= 1)) { logLine('Informe o número da linha para retomar.', 'err'); return; }
+  const r = gen(), L = r.lines, HDR = 4;
+  if (n > L.length) { logLine('O G-code atual só tem ' + L.length + ' linhas. A placa/desenho mudou desde o trabalho original?', 'err'); return; }
+  let k = Math.max(0, n - 1 - 20); // recua ~20 linhas: o GRBL confirma (ok) antes de executar
+  while (k > 0 && !(/^G0 X/.test(L[k]) && /^G1 Z/.test(L[k + 1] || ''))) k--; // início do traço
+  const zup = Math.max(num('zup'), 0);
+  const lines = ['G21', 'G90', 'G94', 'G0 Z' + zup.toFixed(3)].concat(L.slice(k));
+  if (!confirm('Retomar a partir da linha ' + (k + 1) + ' do G-code (traço que contém a linha ' + n + ')?\n\nA ponta precisa estar na MESMA calibração e o papel não pode ter se mexido. A caneta sobe antes de ir ao início do traço.')) return;
+  runLines(lines, 'Retomar trabalho (linha ' + (k + 1) + ' de ' + L.length + ')', { base: k - HDR, full: L.length });
+};
+// estacionar nos cantos mín/máx (para desligar e ligar a máquina e restaurar a calibração depois)
+let parkWatch = null;
+function clearPark() { localStorage.removeItem('cncpark'); localStorage.removeItem('cncparkz'); if (parkWatch) { clearInterval(parkWatch); parkWatch = null; } }
+function parkTo(which) {
+  if (!connected || mach.state !== 'Idle') { logLine('Conecte e espere o estado Idle.', 'err'); return; }
+  if (!calib.applied) { logLine('Calibre a mesa antes de estacionar.', 'err'); return; }
+  const pt = (i, w) => { const [a, b] = calib.marks['XYZ'[i]]; return a == null || b == null ? null : (w === 'min' ? Math.min(a, b) : Math.max(a, b)) - mach.wco[i]; };
+  const x = pt(0, which), y = pt(1, which), zt = pt(2, 'max');
+  if (x == null || y == null) { logLine('Marque X e Y (mín e máx) antes de estacionar.', 'err'); return; }
+  const z = zt != null ? zt : safeZ();
+  if (!confirm('Estacionar no canto ' + (which === 'min' ? 'MÍNIMO' : 'MÁXIMO') + ' de X/Y?\n\nA máquina vai subir o Z ' + (zt != null ? 'até o topo (Z máx marcado)' : 'para a altura segura') + ' e ir a X ' + x.toFixed(2) + ' Y ' + y.toFixed(2) + ' (o ponto marcado na calibração).\nTire qualquer coisa do caminho e fique perto do botão de energia.')) return;
+  clearPark();
+  send({ t: 'start', lines: ['G90', 'G0 Z' + z.toFixed(3), 'G0 X' + x.toFixed(3) + ' Y' + y.toFixed(3)] });
+  jobMeta = { base: 0, full: 0 }; localStorage.setItem('cncjobmeta', JSON.stringify(jobMeta));
+  const t0 = Date.now(); $('parkst').textContent = 'Estacionando no canto ' + which + '…';
+  parkWatch = setInterval(() => {
+    const d = Math.hypot(mach.wpos[0] - x, mach.wpos[1] - y, mach.wpos[2] - z);
+    if (mach.state === 'Idle' && Date.now() - t0 > 1500 && d < 0.3) {
+      clearInterval(parkWatch); parkWatch = null;
+      localStorage.setItem('cncpark', which); if (zt != null) localStorage.setItem('cncparkz', '1');
+      $('parkst').textContent = '✔ Estacionada no canto ' + which + '. Pode desligar a CNC. Ao ligar e conectar, o app oferece restaurar.';
+      logLine('Estacionada no canto ' + (which === 'min' ? 'mínimo' : 'máximo') + '. Pode desligar a CNC com segurança.', 'ok');
+    } else if (Date.now() - t0 > 300000) { clearInterval(parkWatch); parkWatch = null; $('parkst').textContent = 'Não consegui confirmar a parada no canto.'; }
+  }, 500);
+};
+$('bgomin').onclick = () => parkTo('min');
+$('bgomax').onclick = () => parkTo('max');
+
+function runLines(lines, what, meta) {
+  if (!connected) { logLine('Conecte a máquina primeiro.', 'err'); return; }
+  const bad = checkLimits(lines);
+  if (bad) { logLine('BLOQUEADO: ' + bad, 'err'); alert('Trabalho bloqueado, fora do curso calibrado:\n' + bad); return; }
+  const zm = lines.map((l) => l.match(/Z(-?\d*\.?\d+)/i)).find(Boolean);
+  if (zm && parseFloat(zm[1]) < mach.wpos[2] - 5 &&
+      !confirm('ATENÇÃO: a primeira linha DESCE o Z de ' + mach.wpos[2].toFixed(1) + ' para ' + parseFloat(zm[1]).toFixed(1) + ' mm.\nO zero de Z já está na superfície da placa e a ponta pode descer sem bater em nada?')) return;
+  if (!confirm(what + '?\nA máquina vai se mover.' + (calib.applied ? '' : '\n\n(Mesa não calibrada: sem proteção de limites.)'))) return;
+  clearPark();
+  jobMeta = meta || { base: 0, full: 0 }; localStorage.setItem('cncjobmeta', JSON.stringify(jobMeta));
+  if (meta && meta.base === 0) { jobMemo = null; localStorage.removeItem('cncjobmemo'); delete $('resumeN').dataset.ed; } // trabalho novo
+  else if (meta) { jobMemo = { abs: Math.max(0, meta.base + 4), full: meta.full }; delete $('resumeN').dataset.ed; }
+  send({ t: 'start', lines });
+}
+function gen() {
+  const r = Gen.generate(design, place, getPrm()); lastGen = r;
+  $('gc').value = r.lines.join('\n');
+  const s = r.stats, bad = checkLimits(r.lines);
+  $('stats').textContent = r.lines.length + ' linhas, ' + s.n + ' traços, ~' + Math.ceil(s.secs / 60) + ' min' + (bad ? ' ⚠ FORA DO CURSO: ' + bad : '');
+  $('stats').style.color = bad ? 'var(--err)' : '';
+  draw(); return r;
+}
+$('bgen').onclick = () => { gen(); if (tab !== 'table') setTab('table'); };
+$('bstart').onclick = () => { const r = gen(); runLines(r.lines, 'Iniciar trabalho (' + (getPrm().mode === 'pen' ? 'caneta' : 'furação') + ')', { base: 0, full: r.lines.length }); };
+$('bpause').onclick = () => { const p = $('bpause'); if (p.dataset.p === '1') { send({ t: 'resume' }); p.dataset.p = ''; p.textContent = '⏸'; } else { send({ t: 'pause' }); p.dataset.p = '1'; p.textContent = '▶'; } };
+$('bstop').onclick = () => send({ t: 'stop' });
+
+$('bsave').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ design, place, prm: getPrm() }, null, 1)])); a.download = 'placa.json'; a.click(); };
+$('bload').onclick = () => $('file').click();
+$('file').onchange = async (e) => { const d = JSON.parse(await e.target.files[0].text()); design = d.design; place = d.place || place; syncBoard(); syncPlace(); save(); fit(); };
+$('btext').onclick = () => {
+  const str = $('ttext').value, font = $('tfont').value, cap = Math.max(0.5, num('tcap') || 8), slant = num('tslant') || 0;
+  const r = Gen.textArt(str, font, { slant });
+  if (!r) { logLine('Digite um texto com letras ou números.', 'err'); return; }
+  const w = cap * r.wu / 6, h = cap * r.hu / 6, b = design.board;
+  if (w > b.w + 0.01) logLine('Atenção: o texto (' + r2(w) + ' mm) é mais largo que a placa (' + b.w + ' mm). Diminua a altura da letra ou aumente a placa.', 'err');
+  pushHist();
+  design.items.push({ type: 'art', x: r2((b.w - w) / 2), y: r2((b.h - h) / 2), w, h, rot: 0, asp: r.asp, lock: true, st: r.st, txt: { s: str, font, slant, wu: r.wu, hu: r.hu } });
+  if (tab !== 'design') setTab('design');
+  document.querySelector('[data-tool="select"]').click();
+  sel = design.items.length - 1; save(); renderInspector(); draw();
+  logLine('Texto adicionado (' + r2(w) + ' × ' + r2(h) + ' mm).', 'ok');
+};
+$('bsvg').onclick = () => $('svgfile').click();
+$('svgfile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const r = Gen.parseSVG(await f.text(), DOMParser);
+    if (!r) { logLine('SVG sem linhas utilizáveis (só texto, imagem ou formas vazias?). Converta o texto em curvas.', 'err'); return; }
+    const b = design.board, side = Math.max(1, Math.min(b.w, b.h) * 0.8);
+    let w = side, h = w * r.asp; if (h > side) { h = side; w = h / r.asp; }
+    pushHist();
+    design.items.push({ type: 'art', x: r2((b.w - w) / 2), y: r2((b.h - h) / 2), w: r2(w), h: r2(h), rot: 0, asp: r.asp, lock: true, st: r.st, name: f.name });
+    if (tab !== 'design') setTab('design');
+    document.querySelector('[data-tool="select"]').click();
+    sel = design.items.length - 1;
+    save(); renderInspector(); draw();
+    logLine('SVG importado: ' + f.name + ' (' + r.st.length + ' traços). Ajuste o tamanho no painel "Selecionado".', 'ok');
+  } catch (err) { logLine('Não consegui ler o SVG: ' + err.message, 'err'); }
+};
+$('bclear').onclick = () => { if (confirm('Apagar todo o desenho?')) { pushHist(); design.items = []; save(); draw(); } };
+
+/* ------------------------------------------------ init */
+try {
+  const s = JSON.parse(localStorage.getItem('cncstudio') || 'null');
+  if (s) {
+    design = s.design; place = s.place;
+    if (s.prm) { $('mode').value = s.prm.mode; $('penw').value = s.prm.penW; $('zup').value = s.prm.zUp; $('zdn').value = s.prm.zDown; $('zdr').value = s.prm.drillZ; $('fxy').value = s.prm.feedXY; $('fz').value = s.prm.feedZ; }
+  }
+} catch (e) {}
+try { const c = JSON.parse(localStorage.getItem('cnccalib') || 'null'); if (c && c.marks) calib = c; } catch (e) {}
+renderCalib(); renderInspector();
+syncBoard(); syncPlace(); plinfo(); resize(); fit(); loadPorts(); openWS();
+</script>
+</body>
+</html>

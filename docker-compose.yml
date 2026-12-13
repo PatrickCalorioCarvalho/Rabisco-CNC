@@ -1,0 +1,24 @@
+# Rabisco CNC em Docker (pensado para Linux / Raspberry Pi com o Arduino no USB).
+#
+#   CNC_PASSWORD=suasenha docker compose up -d --build
+#   depois abra  http://IP-DO-PI:8000   (usuário: qualquer um, senha: a definida)
+#
+# Obs.: no Docker Desktop do Windows o USB NÃO passa para o container
+# (só com usbipd-win + WSL2). No Windows use o iniciar.bat.
+services:
+  cnc:
+    image: cloutrik/rabisco-cnc:latest   # publicada no Docker Hub; "docker compose pull" baixa a mais nova
+    build: .                             # ou: "docker compose up -d --build" constrói localmente
+    container_name: rabisco-cnc
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - CNC_PASSWORD=${CNC_PASSWORD:?defina CNC_PASSWORD para proteger a CNC na rede}
+    # expõe /dev e libera só serial USB (CH340/FTDI = 188) e ACM (Arduino original = 166);
+    # assim o container acha a porta mesmo se ela mudar de nome ao reconectar
+    volumes:
+      - /dev:/dev
+    device_cgroup_rules:
+      - "c 188:* rmw"
+      - "c 166:* rmw"
